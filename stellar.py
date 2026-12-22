@@ -93,6 +93,7 @@ __all__ = [
     "build_soroban_auth_prompt_block",
     "build_zakat_prompt_block",
     "build_zakat_response",
+    "canonical_network_name",
     "compute_zakat",
     "contains_secret_key",
     "contains_seed_phrase",
@@ -149,12 +150,34 @@ DISCLAIMER = (
 )
 
 
-def horizon_url() -> str:
-    return HORIZON_URLS.get(STELLAR_NETWORK, HORIZON_URLS["testnet"])
+_NETWORK_ALIASES = {"mainnet": "public", "pubnet": "public"}
 
 
-def usdc_issuer() -> str:
-    return USDC_ISSUERS.get(STELLAR_NETWORK, USDC_ISSUERS["testnet"])
+def canonical_network_name(network: str | None = None) -> str:
+    """Resolve a network name to ``testnet``/``public``, failing closed.
+
+    An unrecognised name must never silently fall back to testnet: that would
+    pair a mainnet-labelled answer (or a lookalike test asset) with the wrong
+    Horizon and issuer. ``mainnet``/``pubnet`` are aliases for ``public``.
+    """
+    cleaned = (network if network is not None else STELLAR_NETWORK or "").strip().lower()
+    cleaned = _NETWORK_ALIASES.get(cleaned, cleaned)
+    if cleaned not in HORIZON_URLS:
+        raise APIException(
+            status_code=500,
+            detail="Unsupported Stellar network configuration.",
+            hint="Set STELLAR_NETWORK to 'testnet' or 'public' ('mainnet' is accepted as an alias for 'public').",
+        )
+    return cleaned
+
+
+def horizon_url(network: str | None = None) -> str:
+    return HORIZON_URLS[canonical_network_name(network)]
+
+
+def usdc_issuer(network: str | None = None) -> str:
+    """The one canonical USDC issuer for *network* — the lookalike allowlist."""
+    return USDC_ISSUERS[canonical_network_name(network)]
 
 
 class ZakatRequest(BaseModel):
@@ -263,52 +286,135 @@ def build_zakat_response(public_key: str, balance: Decimal | None, nisab_quote: 
     )
 
 
-def fetch_usdc_balance(public_key: str) -> Decimal | None:
-    """Return the account's USDC balance, or None if it has no USDC trustline.
+def _provider_evidence_error() -> APIException:
+    """Sanitized failure for Horizon evidence that cannot be trusted.
 
-    Raises HTTPException(404) if the account does not exist on this network.
+    The raw provider payload is never echoed: it is untrusted input and may
+    contain data that does not belong in an error response or a log line.
     """
+    return APIException(
+        status_code=502,
+        detail="Stellar Horizon returned account evidence that could not be verified.",
+        hint="Retry shortly. If this persists, the Horizon provider may be misconfigured or serving stale data.",
+    )
+
+
+def _canonical_usdc_balance(account: Any, public_key: str, expected_issuer: str) -> Decimal | None:
+    """Extract the canonical USDC balance from a Horizon account payload.
+
+    Only an exact ``USDC`` + canonical-issuer trustline counts; a lookalike
+    asset with the same code from any other issuer is ignored, never summed
+    or substituted. Evidence that is malformed, duplicated, or bound to a
+    different account fails closed instead of being read as "no trustline".
+    """
+    if not isinstance(account, dict):
+        raise _provider_evidence_error()
+    # Evidence binding: a response naming a different account is not evidence
+    # about the requested wallet, however plausible its balances look.
+    for field in ("account_id", "id"):
+        reported = account.get(field)
+        if reported is not None and reported != public_key:
+            raise _provider_evidence_error()
+    # Freshness evidence, when the provider supplies it, must at least be
+    # well-formed. (An old last-modified ledger is legitimate for an inactive
+    # account, so age alone is not rejected.)
+    last_modified_ledger = account.get("last_modified_ledger")
+    if last_modified_ledger is not None and (
+        isinstance(last_modified_ledger, bool) or not isinstance(last_modified_ledger, int) or last_modified_ledger < 0
+    ):
+        raise _provider_evidence_error()
+
+    balances = account.get("balances")
+    if not isinstance(balances, list):
+        raise _provider_evidence_error()
+
+    canonical: list[dict[str, Any]] = []
+    for balance in balances:
+        if not isinstance(balance, dict):
+            raise _provider_evidence_error()
+        if balance.get("asset_code") != "USDC" or balance.get("asset_issuer") != expected_issuer:
+            continue  # Native XLM, other assets, and USDC lookalikes alike.
+        if balance.get("asset_type") not in (None, "credit_alphanum4"):
+            raise _provider_evidence_error()
+        canonical.append(balance)
+    if not canonical:
+        return None
+    if len(canonical) > 1:
+        raise _provider_evidence_error()
+
+    raw_amount = canonical[0].get("balance")
+    if not isinstance(raw_amount, str):
+        raise _provider_evidence_error()
+    try:
+        amount = Decimal(raw_amount)
+    except Exception:
+        raise _provider_evidence_error() from None
+    exponent = amount.as_tuple().exponent
+    if not amount.is_finite() or amount < 0 or not isinstance(exponent, int) or exponent < -7:
+        raise _provider_evidence_error()
+    return amount
+
+
+def fetch_usdc_balance(public_key: str, network: str | None = None) -> Decimal | None:
+    """Return the account's canonical USDC balance, or None if it has no such trustline.
+
+    Network, asset, issuer, and key checks all run *before* provider access:
+    an unknown network fails closed instead of falling back to testnet, only
+    the canonical per-network USDC issuer is ever queried for, and a secret
+    key is refused here — this service never signs or requests private keys.
+    Raises HTTPException(404) if the account does not exist on this network,
+    502 for unverifiable provider evidence, and 503 if Horizon is unreachable.
+    """
+    validated_key = validate_public_key(public_key)
+    net = canonical_network_name(network)
+    expected_issuer = usdc_issuer(net)
+
     if os.getenv("MOCK_UPSTREAMS", "").lower() in {"1", "true", "yes"}:
         latency_ms = int(os.getenv("MOCK_HORIZON_LATENCY_MS", "25"))
         if latency_ms:
             import time
 
             time.sleep(latency_ms / 1000)
-        if public_key == os.getenv(
+        if validated_key == os.getenv(
             "MOCK_UNKNOWN_ACCOUNT_KEY", "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
         ):
-            raise HTTPException(status_code=404, detail="Account not found on the Stellar testnet network.")
+            raise HTTPException(status_code=404, detail=f"Account not found on the Stellar {net} network.")
         return Decimal(os.getenv("MOCK_USDC_BALANCE", "100"))
 
     from stellar_network_guard import validate_asset_issuer_pair_for_provider
 
     is_valid_pair, pair_error = validate_asset_issuer_pair_for_provider(
-        network=STELLAR_NETWORK,
+        network=net,
         asset_code="USDC",
-        issuer=usdc_issuer(),
+        issuer=expected_issuer,
     )
     if not is_valid_pair:
         raise APIException(
-            status_code=400,
-            detail=f"Invalid asset-issuer configuration for provider access: {pair_error}",
+            status_code=500,
+            detail="Invalid asset-issuer configuration for provider access.",
+            hint=f"Canonical USDC issuer check failed for {net}: {pair_error}",
         )
 
-    server = Server(horizon_url())
+    server = Server(horizon_url(net))
     try:
-        account = server.accounts().account_id(public_key).call()
+        account = server.accounts().account_id(validated_key).call()
     except NotFoundError:
         raise APIException(
             status_code=404,
-            detail=f"Account not found on the Stellar {STELLAR_NETWORK} network.",
+            detail=f"Account not found on the Stellar {net} network.",
             hint=(
                 f"Ensure the account has been funded with XLM and created on the Stellar "
-                f"{STELLAR_NETWORK} network (Horizon URL: {horizon_url()})."
+                f"{net} network (Horizon URL: {horizon_url(net)})."
             ),
         ) from None
-    for balance in account.get("balances", []):
-        if balance.get("asset_code") == "USDC" and balance.get("asset_issuer") == usdc_issuer():
-            return Decimal(balance["balance"])
-    return None
+    except Exception as exc:  # Provider failure: sanitized, never echoed raw.
+        logger.warning("Horizon account lookup failed on %s (%s)", net, type(exc).__name__)
+        raise APIException(
+            status_code=503,
+            detail=f"Stellar Horizon provider temporarily unavailable on {net}.",
+            hint="The Horizon node is unreachable or taking too long to respond. Please retry in a few moments.",
+        ) from None
+    return _canonical_usdc_balance(account, validated_key, expected_issuer)
 
 
 # Backend that already exposes per-user Stellar payment history behind JWT.
@@ -600,6 +706,10 @@ class PurchaseTransaction(BaseModel):
     hash: str = Field(..., description="Stellar transaction hash")
     amount: str | None = None
     asset: str | None = Field(default="USDC")
+    asset_issuer: str | None = Field(
+        None,
+        description="Issuer of the asset, when known. A USDC code from a non-canonical issuer is a lookalike.",
+    )
     status: str | None = None
     created_at: str | None = Field(None, description="ISO timestamp or human-readable date")
     item_title: str | None = Field(None, description="Course or book title, if known")
@@ -641,8 +751,9 @@ def is_purchase_question(text: str) -> bool:
 
 def explorer_url(tx_hash: str) -> str:
     """Public stellar.expert link for a transaction on this service's network."""
-    network = "public" if STELLAR_NETWORK == "public" else "testnet"
-    return f"https://stellar.expert/explorer/{network}/tx/{tx_hash}"
+    # "mainnet" aliases to "public"; an unknown network fails closed rather
+    # than quietly sending users to testnet explorer links.
+    return f"https://stellar.expert/explorer/{canonical_network_name()}/tx/{tx_hash}"
 
 
 def sanitize_memo(memo: str | None, max_len: int = 200) -> str | None:
@@ -680,10 +791,17 @@ def normalize_transaction(raw: dict) -> PurchaseTransaction | None:
     amount = raw.get("amount")
     if amount is not None:
         amount = str(amount)
+    asset = str(raw.get("asset") or raw.get("assetCode") or raw.get("asset_code") or "USDC").strip()
+    asset_issuer = raw.get("asset_issuer") or raw.get("assetIssuer") or raw.get("issuer")
+    asset_issuer = str(asset_issuer).strip() if asset_issuer else None
+    if asset.upper() == "USDC" and asset_issuer is not None and asset_issuer != usdc_issuer():
+        # Same code, wrong issuer: never let it be quoted as genuine USDC.
+        asset = "USDC (lookalike, unverified issuer)"
     return PurchaseTransaction(
         hash=tx_hash.strip(),
         amount=amount,
-        asset=(raw.get("asset") or raw.get("assetCode") or "USDC"),
+        asset=asset,
+        asset_issuer=asset_issuer,
         status=raw.get("status") or raw.get("paymentStatus"),
         created_at=(raw.get("created_at") or raw.get("createdAt") or raw.get("date") or raw.get("timestamp")),
         item_title=(
