@@ -63,3 +63,12 @@ locust -f loadtest/locustfile.py --headless -H http://127.0.0.1:8000 \
   -u 10 -r 2 -t 45s --csv=/tmp/locust
 python loadtest/check_budget.py loadtest/budget.yaml /tmp/locust_stats.csv
 ```
+
+## Durable job queue
+
+Long-running jobs use `queue_system.py`, not the in-process scheduler
+above. In production the queue requires Redis (`REDIS_URL`) and fails
+closed rather than falling back to in-memory; workers claim jobs
+atomically under a lease, expired claims are recovered, and dead-lettered
+jobs are replayed/quarantined by operators. See
+[queue-durability.md](queue-durability.md) for the contract and runbook.

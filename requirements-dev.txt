@@ -6,3 +6,4 @@ pytest==9.1.1
 pytest-asyncio==1.4.0
 types-Pillow
 types-PyYAML==6.0.12.20250915
+fakeredis[lua]==2.42.0  # queue durability tests execute the Redis Lua scripts
