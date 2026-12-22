@@ -225,7 +225,10 @@ services:
 | `CONFIDENCE_UNVERIFIED_CEILING` | Cap when nothing external corroborated the answer | `0.65` |
 | `SCHOLAR_REVIEW_TOKEN` | Enables the reviewer endpoints; required as `X-Review-Token` | — (endpoints disabled) |
 | `REVIEW_EXPORT_PATH` | JSONL export of reviewed answers | `data/review/reviewed.jsonl` |
-| `REDIS_URL` | Makes the scholar-review queue and memory store durable across restarts | — (in-memory) |
+| `REDIS_URL` | Makes the scholar-review queue and memory store durable across restarts; **mandatory in production** for the job queue, which refuses to fall back to in-memory (see `docs/queue-durability.md`) | — (in-memory, dev only) |
+| `ENVIRONMENT` | Set to `production` to enforce production contracts (durable job queue, required service key) | — |
+| `QUEUE_STORE` | Job queue store: `redis` or `memory` (memory refused in production) | Redis if `REDIS_URL` set, else in-memory |
+| `QUEUE_LEASE_SECONDS` | Worker claim lease; expired claims are recovered to pending | `300` |
 | `MEMORY_TTL_DAYS` | Time-to-live for stored user profiles and chat summaries in days | `90` |
 | `MEMORY_EXTRACTION_ENABLED` | Background memory extraction from conversation turns | `true` |
 | `STELLAR_NETWORK` | Stellar network for zakat lookups (`testnet` or `public`) | `testnet` |
