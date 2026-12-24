@@ -118,6 +118,11 @@ __all__ = [
 # Network configuration — must match the rest of the platform
 # (dnb-backend uses the same issuers in src/services/stellar/stellarService.js)
 STELLAR_NETWORK = os.getenv("STELLAR_NETWORK", "testnet")
+STELLAR_REQUIRE_EXPLICIT_NETWORK = os.getenv("STELLAR_REQUIRE_EXPLICIT_NETWORK", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
 
 HORIZON_URLS = {
     "testnet": "https://horizon-testnet.stellar.org",
@@ -149,17 +154,48 @@ DISCLAIMER = (
 )
 
 
-def horizon_url() -> str:
-    return HORIZON_URLS.get(STELLAR_NETWORK, HORIZON_URLS["testnet"])
+def resolve_stellar_operation_network(
+    requested_network: str | None = None,
+    *,
+    operation: str = "stellar_operation",
+    require_explicit: bool | None = None,
+) -> str:
+    """Resolve and validate canonical network ('testnet' or 'public') before provider access (#861)."""
+    from stellar_network_guard import enforce_explicit_stellar_network_context
+
+    must_be_explicit = STELLAR_REQUIRE_EXPLICIT_NETWORK if require_explicit is None else require_explicit
+    effective = requested_network if (must_be_explicit or requested_network is not None) else STELLAR_NETWORK
+    decision = enforce_explicit_stellar_network_context(
+        requested_network=effective,
+        configured_network=STELLAR_NETWORK,
+        operation=operation,
+    )
+    if not decision.ok or decision.network is None:
+        raise APIException(
+            status_code=400,
+            detail=f"[{decision.error_code}] {decision.error_message}",
+        )
+    return decision.network
 
 
-def usdc_issuer() -> str:
-    return USDC_ISSUERS.get(STELLAR_NETWORK, USDC_ISSUERS["testnet"])
+def horizon_url(network: str | None = None) -> str:
+    resolved = resolve_stellar_operation_network(network, operation="horizon_url", require_explicit=False)
+    return HORIZON_URLS[resolved]
+
+
+def usdc_issuer(network: str | None = None) -> str:
+    resolved = resolve_stellar_operation_network(network, operation="usdc_issuer", require_explicit=False)
+    return USDC_ISSUERS[resolved]
 
 
 class ZakatRequest(BaseModel):
     public_key: str = Field(..., description="Stellar account public key (G...)")
     nisab_usd: float | None = Field(None, gt=0, description="Override the nisab threshold in USD")
+    network: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Explicit Stellar network context ('testnet' or 'public')",
+    )
 
 
 class ZakatResponse(BaseModel):
@@ -212,11 +248,22 @@ def validate_public_key(public_key: str) -> str:
     return cleaned
 
 
-def build_zakat_response(public_key: str, balance: Decimal | None, nisab_quote: NisabQuote) -> ZakatResponse:
+def build_zakat_response(
+    public_key: str,
+    balance: Decimal | None,
+    nisab_quote: NisabQuote,
+    *,
+    network: str | None = None,
+) -> ZakatResponse:
     """Assemble the response from an already-fetched balance and nisab.
 
     Pure: no network, so the wording and the arithmetic are testable offline.
     """
+    resolved_net = resolve_stellar_operation_network(
+        network,
+        operation="build_zakat_response",
+        require_explicit=False,
+    )
     nisab = nisab_quote.amount
     basis = (
         f"the nisab threshold of {nisab} USD "
@@ -225,7 +272,7 @@ def build_zakat_response(public_key: str, balance: Decimal | None, nisab_quote: 
 
     if balance is None:
         return ZakatResponse(
-            network=STELLAR_NETWORK,
+            network=resolved_net,
             public_key=public_key,
             has_usdc_trustline=False,
             usdc_balance="0",
@@ -250,7 +297,7 @@ def build_zakat_response(public_key: str, balance: Decimal | None, nisab_quote: 
         message = f"Your USDC balance of {balance} is below {basis}, so no zakat is due on this balance alone."
 
     return ZakatResponse(
-        network=STELLAR_NETWORK,
+        network=resolved_net,
         public_key=public_key,
         has_usdc_trustline=True,
         usdc_balance=str(balance),
@@ -263,11 +310,28 @@ def build_zakat_response(public_key: str, balance: Decimal | None, nisab_quote: 
     )
 
 
-def fetch_usdc_balance(public_key: str) -> Decimal | None:
+def fetch_usdc_balance(
+    public_key: str,
+    network: str | None = None,
+    *,
+    require_explicit: bool | None = None,
+) -> Decimal | None:
     """Return the account's USDC balance, or None if it has no USDC trustline.
 
+    Enforces explicit network, non-custodial key, and canonical USDC issuer checks before Horizon access.
     Raises HTTPException(404) if the account does not exist on this network.
     """
+    if contains_secret_key(public_key):
+        raise APIException(
+            status_code=400,
+            detail="[SECRET_KEY_FORBIDDEN] Secret keys are never accepted or queried against Horizon.",
+        )
+    resolved_net = resolve_stellar_operation_network(
+        network,
+        operation="fetch_usdc_balance",
+        require_explicit=require_explicit,
+    )
+    validate_public_key(public_key)
     if os.getenv("MOCK_UPSTREAMS", "").lower() in {"1", "true", "yes"}:
         latency_ms = int(os.getenv("MOCK_HORIZON_LATENCY_MS", "25"))
         if latency_ms:
@@ -282,10 +346,11 @@ def fetch_usdc_balance(public_key: str) -> Decimal | None:
 
     from stellar_network_guard import validate_asset_issuer_pair_for_provider
 
+    expected_issuer = usdc_issuer(resolved_net)
     is_valid_pair, pair_error = validate_asset_issuer_pair_for_provider(
-        network=STELLAR_NETWORK,
+        network=resolved_net,
         asset_code="USDC",
-        issuer=usdc_issuer(),
+        issuer=expected_issuer,
     )
     if not is_valid_pair:
         raise APIException(
@@ -293,20 +358,20 @@ def fetch_usdc_balance(public_key: str) -> Decimal | None:
             detail=f"Invalid asset-issuer configuration for provider access: {pair_error}",
         )
 
-    server = Server(horizon_url())
+    server = Server(horizon_url(resolved_net))
     try:
         account = server.accounts().account_id(public_key).call()
     except NotFoundError:
         raise APIException(
             status_code=404,
-            detail=f"Account not found on the Stellar {STELLAR_NETWORK} network.",
+            detail=f"Account not found on the Stellar {resolved_net} network.",
             hint=(
                 f"Ensure the account has been funded with XLM and created on the Stellar "
-                f"{STELLAR_NETWORK} network (Horizon URL: {horizon_url()})."
+                f"{resolved_net} network (Horizon URL: {horizon_url(resolved_net)})."
             ),
         ) from None
     for balance in account.get("balances", []):
-        if balance.get("asset_code") == "USDC" and balance.get("asset_issuer") == usdc_issuer():
+        if balance.get("asset_code") == "USDC" and balance.get("asset_issuer") == expected_issuer:
             return Decimal(balance["balance"])
     return None
 
@@ -320,10 +385,12 @@ PURCHASE_FETCH_TIMEOUT = float(os.getenv("PURCHASE_FETCH_TIMEOUT", "10"))
 @router.get("/stellar/info")
 async def stellar_info():
     """Public configuration of this service's Stellar integration."""
+    resolved_net = resolve_stellar_operation_network(operation="stellar_info", require_explicit=False)
     return {
-        "network": STELLAR_NETWORK,
-        "horizon": horizon_url(),
-        "usdc_issuer": usdc_issuer(),
+        "network": resolved_net,
+        "require_explicit_network": STELLAR_REQUIRE_EXPLICIT_NETWORK,
+        "horizon": horizon_url(resolved_net),
+        "usdc_issuer": usdc_issuer(resolved_net),
         "features": [
             "zakat",
             "chat-zakat",
@@ -332,6 +399,7 @@ async def stellar_info():
             "soroban-auth-explainer",
             "chat-soroban-auth",
             "validate-asset-issuer-pair",
+            "explicit-network-context-guard",
         ],
     }
 
@@ -504,7 +572,12 @@ NO_KEY_NOTE = (
 )
 
 
-async def build_chat_zakat_context(prompt: str, context: str | None = None) -> ZakatContext | None:
+async def build_chat_zakat_context(
+    prompt: str,
+    context: str | None = None,
+    *,
+    network: str | None = None,
+) -> ZakatContext | None:
     """Compute zakat for a chat turn, or None if this isn't a zakat question.
 
     Detection is offline (keywords plus a key-shaped match), so an ordinary
@@ -528,7 +601,7 @@ async def build_chat_zakat_context(prompt: str, context: str | None = None) -> Z
         )
 
     try:
-        result = await zakat_for_account(public_key)
+        result = await zakat_for_account(public_key, network=network)
     except HTTPException as exc:
         # An unfunded or unknown account is a normal answer, not an error.
         logger.info("Zakat lookup for chat failed: %s", exc.detail)
@@ -639,10 +712,10 @@ def is_purchase_question(text: str) -> bool:
     return any(keyword in lowered for keyword in PURCHASE_KEYWORDS)
 
 
-def explorer_url(tx_hash: str) -> str:
+def explorer_url(tx_hash: str, network: str | None = None) -> str:
     """Public stellar.expert link for a transaction on this service's network."""
-    network = "public" if STELLAR_NETWORK == "public" else "testnet"
-    return f"https://stellar.expert/explorer/{network}/tx/{tx_hash}"
+    resolved_net = resolve_stellar_operation_network(network, operation="explorer_url", require_explicit=False)
+    return f"https://stellar.expert/explorer/{resolved_net}/tx/{tx_hash}"
 
 
 def sanitize_memo(memo: str | None, max_len: int = 200) -> str | None:
@@ -714,14 +787,23 @@ PURCHASE_GUARDRAILS = (
 )
 
 
-def build_purchase_prompt_block(transactions: list[PurchaseTransaction]) -> str:
+def build_purchase_prompt_block(
+    transactions: list[PurchaseTransaction],
+    *,
+    network: str | None = None,
+) -> str:
     """Render this user's transaction metadata as factual grounding."""
+    resolved_net = resolve_stellar_operation_network(
+        network,
+        operation="build_purchase_prompt_block",
+        require_explicit=False,
+    )
     lines = [
         "",
         "USER STELLAR PURCHASE HISTORY (metadata for the requesting user only):",
         PURCHASE_GUARDRAILS,
         "",
-        f"Network: {STELLAR_NETWORK}",
+        f"Network: {resolved_net}",
         f"Transactions available: {len(transactions)}",
         "",
     ]
@@ -729,7 +811,7 @@ def build_purchase_prompt_block(transactions: list[PurchaseTransaction]) -> str:
         memo = sanitize_memo(tx.memo)
         lines.append(f"Transaction {index}:")
         lines.append(f"- Hash: {tx.hash}")
-        lines.append(f"- Explorer: {explorer_url(tx.hash)}")
+        lines.append(f"- Explorer: {explorer_url(tx.hash, network=resolved_net)}")
         if tx.item_title:
             lines.append(f"- Item: {tx.item_title}")
         if tx.amount is not None:
@@ -816,6 +898,7 @@ async def build_chat_purchase_context(
     auth_token: str | None = None,
     *,
     client: httpx.AsyncClient | None = None,
+    network: str | None = None,
 ) -> PurchaseContext | None:
     """Build purchase grounding for a chat turn, or None if not a purchase Q.
 
@@ -832,6 +915,8 @@ async def build_chat_purchase_context(
             info=PurchaseInfo(loaded=False, secret_key_detected=True),
             prompt_block=SECRET_KEY_WARNING,
         )
+
+    resolved_net = resolve_stellar_operation_network(network, operation="build_chat_purchase_context")
 
     source: str | None = None
     resolved: list[PurchaseTransaction]
@@ -864,7 +949,7 @@ async def build_chat_purchase_context(
 
     return PurchaseContext(
         info=PurchaseInfo(loaded=True, count=len(resolved), source=source),
-        prompt_block=build_purchase_prompt_block(resolved),
+        prompt_block=build_purchase_prompt_block(resolved, network=resolved_net),
     )
 
 
@@ -877,25 +962,74 @@ async def resolve_nisab(nisab_usd_override: float | None) -> NisabQuote:
     return await get_nisab(client=http_client_pool.get())
 
 
-async def zakat_for_account(public_key: str, nisab_usd_override: float | None = None) -> ZakatResponse:
+async def zakat_for_account(
+    public_key: str,
+    nisab_usd_override: float | None = None,
+    *,
+    network: str | None = None,
+) -> ZakatResponse:
     """Full zakat calculation for a validated public key.
 
     Shared by ``POST /zakat`` and the chat integration so both report the same
     figures, the same nisab basis, and the same disclaimer.
     """
-    logger.info("Zakat lookup for %s on %s", public_key[:8], STELLAR_NETWORK)
+    resolved_net = resolve_stellar_operation_network(network, operation="zakat_for_account")
+    logger.info("Zakat lookup for %s on %s", public_key[:8], resolved_net)
     # stellar_sdk's Server is synchronous (requests-based), so it runs off the
     # event loop rather than blocking every other in-flight request.
+    fetch_coro = (
+        asyncio.to_thread(fetch_usdc_balance, public_key)
+        if network is None
+        else asyncio.to_thread(fetch_usdc_balance, public_key, resolved_net)
+    )
     balance, nisab_quote = await asyncio.gather(
-        asyncio.to_thread(fetch_usdc_balance, public_key),
+        fetch_coro,
         resolve_nisab(nisab_usd_override),
     )
-    return build_zakat_response(public_key, balance, nisab_quote)
+    return build_zakat_response(public_key, balance, nisab_quote, network=resolved_net)
 
 
 @router.post("/zakat", response_model=ZakatResponse)
 @limiter.limit(analysis_rate_limit)
 async def calculate_zakat(request: Request, body: ZakatRequest):
     """Calculate zakat due on a wallet's on-chain USDC balance."""
+    resolved_net = resolve_stellar_operation_network(body.network, operation="calculate_zakat")
     public_key = validate_public_key(body.public_key)
-    return await zakat_for_account(public_key, body.nisab_usd)
+    return await zakat_for_account(public_key, body.nisab_usd, network=resolved_net)
+
+
+class ExplicitNetworkContextCheckRequest(BaseModel):
+    network: str | None = Field(
+        default=None, max_length=64, description="Explicit Stellar network ('testnet' or 'public')"
+    )
+    operation: str = Field(default="stellar_provider_operation", max_length=64)
+    asset_code: str = Field(default="USDC", max_length=16)
+    issuer: str | None = Field(default=None, max_length=64)
+    ledger_sequence: int | None = None
+    latest_ledger: int | None = None
+    tx_hash: str | None = Field(default=None, max_length=128)
+    payload: str = Field(default="", max_length=512)
+
+
+@router.post("/stellar/network/context/check")
+async def check_explicit_network_context(body: ExplicitNetworkContextCheckRequest) -> dict[str, Any]:
+    """Validate explicit network, asset, issuer, freshness, and evidence before provider access (#861)."""
+    from stellar_network_guard import enforce_explicit_stellar_network_context
+
+    decision = enforce_explicit_stellar_network_context(
+        requested_network=body.network,
+        configured_network=STELLAR_NETWORK,
+        operation=body.operation,
+        asset_code=body.asset_code,
+        issuer=body.issuer,
+        ledger_sequence=body.ledger_sequence,
+        latest_ledger=body.latest_ledger,
+        tx_hash=body.tx_hash,
+        payload=body.payload,
+    )
+    if not decision.ok:
+        raise APIException(
+            status_code=400,
+            detail=f"[{decision.error_code}] {decision.error_message}",
+        )
+    return decision.to_dict()

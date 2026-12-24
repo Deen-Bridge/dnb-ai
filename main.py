@@ -498,6 +498,8 @@ class ChatRequest(BaseModel):
     adaptive: bool = False
     # Optional Soroban authorization entry (base64 XDR or JSON) for smart contract safety explanation.
     soroban_auth_entry: str | None = None
+    # Explicit Stellar network context (#861): 'testnet' or 'public'.
+    stellar_network: str | None = Field(default=None, max_length=32)
 
     @field_validator("prompt", mode="before")
     @classmethod
@@ -645,10 +647,14 @@ async def tafsir_retriever(prompt: str, language: str) -> TafsirContext | None:
         return None
 
 
-async def zakat_retriever(prompt: str, context: str | None) -> ZakatContext | None:
+async def zakat_retriever(
+    prompt: str,
+    context: str | None,
+    stellar_network: str | None = None,
+) -> ZakatContext | None:
     """Compute zakat for a chat turn; never fail the turn over the lookup."""
     try:
-        return await build_chat_zakat_context(prompt, context)
+        return await build_chat_zakat_context(prompt, context, network=stellar_network)
     except Exception as exc:  # noqa: BLE001 - retrieval is best-effort
         logger.warning("Zakat lookup failed; answering without it: %s", exc)
         return None
@@ -658,6 +664,7 @@ async def purchase_retriever(
     prompt: str,
     transactions: list[PurchaseTransaction] | None,
     auth_token: str | None,
+    stellar_network: str | None = None,
 ) -> PurchaseContext | None:
     """Load purchase metadata for a chat turn; never fail the turn over it."""
     try:
@@ -665,6 +672,7 @@ async def purchase_retriever(
             prompt,
             transactions=transactions,
             auth_token=auth_token,
+            network=stellar_network,
         )
     except Exception as exc:  # noqa: BLE001 - retrieval is best-effort
         logger.warning("Purchase lookup failed; answering without it: %s", exc)
@@ -728,10 +736,10 @@ async def retrieve_chat_contexts(
 
     tafsir_context, zakat_context, purchase_context, personal_context, soroban_auth_context = await asyncio.gather(
         best_effort("tafsir", tafsir_retriever(prompt, request.language or DEFAULT_TAFSIR_LANGUAGE)),
-        best_effort("zakat", zakat_retriever(request.prompt, request.context)),
+        best_effort("zakat", zakat_retriever(request.prompt, request.context, request.stellar_network)),
         best_effort(
             "purchase",
-            purchase_retriever(request.prompt, request.transactions, request.auth_token),
+            purchase_retriever(request.prompt, request.transactions, request.auth_token, request.stellar_network),
         ),
         best_effort(
             "personal context",
