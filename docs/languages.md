@@ -364,6 +364,9 @@ handling today.
    script, the whitelist/heuristic for language.
 5. **RTL direction (`dir="rtl"`) is a frontend contract.** Echo the effective code in
    `ChatResponse.language` and let the frontend set direction (README "Multilingual support").
+   The rendered result is verified in the real client — direction metadata, punctuation,
+   citation links, copied text, screen-reader order, and focus navigation — by
+   [`rtl_rendering.py`](RTL_RENDERING_VERIFICATION.md) (#878).
 6. **RTL layout for documents/images** belongs to `page_analysis.py` (`rtl` flag), not the
    chat pipeline.
 7. **Quote punctuation** must be language-appropriate (`؟` vs `?`, `،` vs `,`) — fold it
@@ -383,6 +386,7 @@ New:
   data/<lang>_islamic_terms.json
   tests/test_<lang>.py
   docs/languages.md              (update the module table in §1)
+  rtl_rendering.py               (only if the language needs a new rendering fixture, #878)
 
 Modified:
   main.py                        # SUPPORTED_LANGUAGES (697), LANGUAGE_INSTRUCTIONS (712),
@@ -403,3 +407,5 @@ Modified:
 - [ ] Named pytest step added to `ci.yml`
 - [ ] `ruff check . && ruff format . && mypy .` pass
 - [ ] RTL/script rules in §5 applied if the language uses Arabic script
+- [ ] Rendering fixture added to `rtl_rendering.FIXTURES` and the browser check run
+      ([RTL rendering verification](RTL_RENDERING_VERIFICATION.md)) if the language is RTL

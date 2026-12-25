@@ -54,7 +54,7 @@ Rate fluency, grammar, naturalness, cultural appropriateness, and terminology se
 
 ### Adjudication and reporting
 
-Calculate Krippendorff's alpha or weighted kappa by dimension. A linguistic expert adjudicates cases with a rating spread greater than two points, all sacred-text mismatches, and all terminology disputes. Preserve both original and adjudicated ratings. Report mean, median, 95% confidence interval, agreement, model decoding configuration, NLP tool versions, panel composition, and results by variety, dialect, task, formality, and difficulty. Never infer real-world right-to-left visual correctness from plain text alone; additionally inspect rendered output in the production web client on desktop and mobile.
+Calculate Krippendorff's alpha or weighted kappa by dimension. A linguistic expert adjudicates cases with a rating spread greater than two points, all sacred-text mismatches, and all terminology disputes. Preserve both original and adjudicated ratings. Report mean, median, 95% confidence interval, agreement, model decoding configuration, NLP tool versions, panel composition, and results by variety, dialect, task, formality, and difficulty. Never infer real-world right-to-left visual correctness from plain text alone; additionally inspect rendered output in the production web client on desktop and mobile. The release proof for that inspection is defined in `docs/RTL_RENDERING_VERIFICATION.md` (#878): the fixture matrix, the direction/punctuation/citation/copy/accessibility assertions, the visual-regression gate, the sacred-text reviewer sign-off, and the retained screenshots and traces.
 
 ## Acceptance thresholds
 
