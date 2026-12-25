@@ -40,6 +40,7 @@ from slowapi.util import get_remote_address
 import telemetry
 from arabic_dialect import router as arabic_dialect_router
 from arabic_ocr import router as arabic_ocr_router
+from malay import router as malay_router
 from audio_hadith import router as audio_hadith_router
 from book_moderation.api import (
     admin_router as book_moderation_admin_router,
@@ -619,6 +620,9 @@ app.include_router(arabic_ocr_router)
 app.include_router(vocabulary_router)
 # Swahili language processing: Islamic terminology, loanword morphology, and East African context
 app.include_router(swahili_router)
+# Malay/Indonesian language processing: dialect detection, Jawi script handling and
+# terminology normalization (#879)
+app.include_router(malay_router)
 app.include_router(video_analysis_router)
 # Video lecture transcript extraction lives in video_analysis.py.
 # Arabic dialect support: Egyptian/Gulf/Levantine identification, MSA
