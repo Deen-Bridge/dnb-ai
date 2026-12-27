@@ -38,6 +38,9 @@ jobs:
       - name: Run offline safety and red-team tests
         run: pytest -q tests/redteam
 
+      - name: Run content moderation escalation tests (#809)
+        run: pytest -q tests/test_moderation_escalation.py
+
       - name: Run main app smoke tests
         run: pytest -q tests/test_main.py
 
