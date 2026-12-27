@@ -146,3 +146,13 @@ run in CI — CI tests run entirely offline against the committed JSON files.
 To track a newer upstream release, bump `SOURCE_TAG` in
 `scripts/build_hadith_data.py` after checking its release notes for
 breaking format changes.
+
+## Automated provenance verification
+
+Every pull request runs `python hadith_provenance.py` in CI against the
+versioned baseline in `data/eval/hadith_provenance_baseline.json` to verify
+pinned source refs, LF-normalized SHA-256 digests, metadata-only schema
+invariants, and 100% variant cross-reference resolution offline. See
+`docs/HADITH_PROVENANCE_VERIFICATION.md` for thresholds, failure modes,
+ownership, and rollback steps.
+
