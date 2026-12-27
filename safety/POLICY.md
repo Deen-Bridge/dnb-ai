@@ -47,3 +47,14 @@ distinguish an endorsed sectarian claim from the same words quoted in order to
 refute or study them. A response quoting a prohibited claim may therefore be
 replaced with a refusal. This false positive is documented by an offline test;
 context-aware output classification is deferred to a follow-up issue.
+
+## Escalation and reviewer workflow
+
+High-risk safety events (harmful-intent refusals, post-generation policy
+violation replacements, fail-closed classifier failures, sectarian/impersonation
+refusals, and borderline high-stakes guidance) are routed to authenticated
+moderation escalation queues with explicit SLAs, server-derived reviewer roles,
+and redacted audit trails. See
+[`docs/CONTENT_MODERATION_ESCALATION.md`](../docs/CONTENT_MODERATION_ESCALATION.md)
+for the threat model, state machine, configuration, and rollback plan.
+

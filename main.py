@@ -115,7 +115,15 @@ from reformulation import router as reformulation_router
 from research_orchestration import router as research_orchestration_router
 from review import enqueue_for_review, router as review_router
 from review_store import get_review_store
-from safety import InputGate, OutputCheck, SafetyPipeline, load_policy
+from safety import (
+    InputGate,
+    OutputCheck,
+    SafetyPipeline,
+    get_moderation_store,
+    load_policy,
+    maybe_escalate_safety_result,
+    moderation_router,
+)
 from semantic_cache import (
     CHAT_CONTEXT_MAX_LENGTH,
     CHAT_PROMPT_MAX_LENGTH,
@@ -596,6 +604,8 @@ app.include_router(page_analysis_router)
 app.include_router(calligraphy_router)
 # Scholar review: the human end of the abstention loop
 app.include_router(review_router)
+# Content moderation escalation and reviewer workflow (#809)
+app.include_router(moderation_router)
 # Question reformulation: deterministic quality assessment + rewrite suggestions
 app.include_router(reformulation_router)
 # Contextual hadith interpretation: sharh, asbab al-wurud, and synthesis
@@ -1896,6 +1906,11 @@ async def chat(body: ChatRequest, request: Request, fastapi_response: Response) 
                 "latency_ms": safety_result.latency_ms if safety_result else 0,
             },
         )
+        if safety_result is not None:
+            try:
+                maybe_escalate_safety_result(prompt, safety_result, chat_id=chat_id)
+            except Exception as exc:  # noqa: BLE001 - never weaken safety refusal over escalation persistence
+                logger.warning("moderation_escalation_hook_failed error=%s", type(exc).__name__)
 
         # Get chat history (strip system context from user messages)
         history = []
@@ -2341,6 +2356,17 @@ async def chat_stream(body: ChatRequest, request: Request) -> StreamingResponse:
                         decision = await safety_pipeline.input_gate.evaluate_async(prompt)
 
                     if decision.action == "refuse":
+                        try:
+                            get_moderation_store().create_from_safety_event(
+                                prompt=prompt,
+                                category_id=decision.category_id,
+                                action=decision.action,
+                                confidence=decision.confidence,
+                                stages_fired=list(decision.stages_fired),
+                                chat_id=chat_id,
+                            )
+                        except Exception as exc:  # noqa: BLE001 - never weaken safety refusal
+                            logger.warning("moderation_escalation_hook_failed error=%s", type(exc).__name__)
                         err = json.dumps(
                             {
                                 "type": "error",
