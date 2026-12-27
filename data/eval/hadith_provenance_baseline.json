@@ -1,0 +1,155 @@
+{
+  "baseline_version": "1.0.0",
+  "schema_version": 1,
+  "owner": "deenbridge-ai-quality",
+  "rollback_plan": "Revert the commit(s) modifying data/hadith/*.json, data/hadith/variants.json, and data/eval/hadith_provenance_baseline.json together; verify previous pinned digests against the append-only history array and re-run `python hadith_provenance.py`.",
+  "source_policy": {
+    "allowed_repos": [
+      "fawazahmed0/hadith-api"
+    ],
+    "pinned_ref": "1",
+    "license": "The Unlicense",
+    "no_bundled_text_fields": [
+      "text",
+      "arabic",
+      "translation",
+      "matn",
+      "body"
+    ],
+    "consensus_collections": [
+      "bukhari",
+      "muslim",
+      "nawawi",
+      "qudsi"
+    ],
+    "unknown_grade_collections": [
+      "dehlawi"
+    ]
+  },
+  "thresholds": {
+    "min_collections": 10,
+    "min_total_hadiths": 36512,
+    "min_variants": 7,
+    "min_variant_references": 21,
+    "source_provenance_coverage_min": 1.0,
+    "variant_resolution_rate_min": 1.0,
+    "max_unknown_variant_references": 0
+  },
+  "collections": {
+    "abudawud": {
+      "file": "data/hadith/abudawud.json",
+      "name": "Sunan Abu Dawud",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 5274,
+      "min_hadith_count": 5274,
+      "sha256": "ca4d9519ddadeb21df0254abe73696b142f070fcb5a62ed98c007c7b00800469"
+    },
+    "bukhari": {
+      "file": "data/hadith/bukhari.json",
+      "name": "Sahih al-Bukhari",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 7589,
+      "min_hadith_count": 7589,
+      "sha256": "0fc2b39a33d105fa1cc55c46d376f78ffa529f6cc55b88d0f6eb67ad633c2a04"
+    },
+    "dehlawi": {
+      "file": "data/hadith/dehlawi.json",
+      "name": "Forty Hadith of Shah Waliullah al-Dehlawi",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 40,
+      "min_hadith_count": 40,
+      "sha256": "508ad3036bb6163be32acc89b554cbc319ad18c42c509434bcdb7f7a8dfb1881"
+    },
+    "ibnmajah": {
+      "file": "data/hadith/ibnmajah.json",
+      "name": "Sunan Ibn Majah",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 4343,
+      "min_hadith_count": 4343,
+      "sha256": "307111308c589a82973d8d0bb1ac47265d5d92c1b0de9a4623b17d2daeed181b"
+    },
+    "malik": {
+      "file": "data/hadith/malik.json",
+      "name": "Muwatta Malik",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 1858,
+      "min_hadith_count": 1858,
+      "sha256": "2d03e5b35942acbe2ffdc365dce67e7147fd5ec03a36f57662fff0477b342b65"
+    },
+    "muslim": {
+      "file": "data/hadith/muslim.json",
+      "name": "Sahih Muslim",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 7563,
+      "min_hadith_count": 7563,
+      "sha256": "7702a50300eddd10cccaed504bbf643c0034afb551097ecf48eaecfd4f85d38c"
+    },
+    "nasai": {
+      "file": "data/hadith/nasai.json",
+      "name": "Sunan an-Nasai",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 5765,
+      "min_hadith_count": 5765,
+      "sha256": "b153df3f121bc3aca383ac4b4f4c8edba40bd19cfafe608b44870b55b558c276"
+    },
+    "nawawi": {
+      "file": "data/hadith/nawawi.json",
+      "name": "Forty Hadith of an-Nawawi",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 42,
+      "min_hadith_count": 42,
+      "sha256": "4dc8488a04c78f62d099c3a233b280517efb06d0d01ac87281df108a773c66e7"
+    },
+    "qudsi": {
+      "file": "data/hadith/qudsi.json",
+      "name": "Forty Hadith Qudsi",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 40,
+      "min_hadith_count": 40,
+      "sha256": "76db3b9b29033ba1d6a70aef0710cd3233e8186f64d455f3701171d6901bae2f"
+    },
+    "tirmidhi": {
+      "file": "data/hadith/tirmidhi.json",
+      "name": "Jami' at-Tirmidhi",
+      "source_repo": "fawazahmed0/hadith-api",
+      "source_ref": "1",
+      "fetched": "2026-08-30",
+      "hadith_count": 3998,
+      "min_hadith_count": 3998,
+      "sha256": "0dff555cce63125d4d2ce1c17737e68d71e39ba9a984b1e1d6011a4444181fbe"
+    }
+  },
+  "variants": {
+    "file": "data/hadith/variants.json",
+    "version": 1,
+    "variant_count": 7,
+    "reference_count": 21,
+    "sha256": "8e566611352e8d28f3c3fd2fef5e0b5aff018d34c15ce59edc41a659479f128c"
+  },
+  "history": [
+    {
+      "baseline_version": "1.0.0",
+      "collections_digest": "61cc54ead00c71884d48ea4846932f3f9abb6d34356e3782708ae514611351a5",
+      "variants_sha256": "8e566611352e8d28f3c3fd2fef5e0b5aff018d34c15ce59edc41a659479f128c",
+      "note": "Initial production-audit provenance baseline for 10 bundled hadith collections and curated variants."
+    }
+  ]
+}
